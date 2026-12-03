@@ -400,6 +400,18 @@ begin
     'Запись не найдена в файле настроек; возможно, он изменён извне. Список обновлён, попробуйте ещё раз.',
     'Entrada não encontrada no arquivo de configurações; pode ter sido alterado. A lista foi atualizada, tente novamente.');
 
+  // --- Arama
+  Add('Projelerde ara (ad, yol, branch)…', 'Search projects (name, path, branch)…',
+    'Projekte suchen (Name, Pfad, Branch)…', 'Поиск проектов (имя, путь, ветка)…',
+    'Pesquisar projetos (nome, caminho, branch)…');
+  Add('Eşleşen proje yok', 'No matching projects', 'Keine passenden Projekte',
+    'Нет подходящих проектов', 'Nenhum projeto correspondente');
+  Add('"%s" ile eşleşen proje yok · aramayı temizlemek için Esc',
+    'No project matches "%s" · press Esc to clear the search',
+    'Kein Projekt passt zu "%s" · Esc löscht die Suche',
+    'Нет проектов, соответствующих «%s» · Esc очищает поиск',
+    'Nenhum projeto corresponde a "%s" · Esc limpa a pesquisa');
+
   // --- Dil menüsü
   Add('Dil', 'Language', 'Sprache', 'Язык', 'Idioma');
   Add('Otomatik (Windows dili)', 'Automatic (Windows language)',

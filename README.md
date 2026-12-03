@@ -51,6 +51,14 @@ Every edit verifies the target entry's path first. If `config.json` was changed
 by hand and the panel was not refreshed yet, the wrong entry is never modified:
 a warning is shown, the panels refresh, and you can simply try again.
 
+### Search
+
+A search box above the list filters the projects as you type. It matches the
+project name, the path and the current git branch, ignoring case; several
+words must all match, in any order (e.g. `erp dev`). **Esc** clears the search,
+**↓** moves to the list. The *Add project…* row always stays visible, and git
+status keeps updating for all projects while a filter is active.
+
 ### Project icons
 
 If no icon is set, all `Icon_MainIcon` entries in the `.dproj` are tried in

@@ -46,6 +46,14 @@ Her işlem, hedef kaydın yolunu doğrular: dosya panel yenilenmeden elle
 değiştirildiyse yanlış kayda dokunulmaz; uyarı gösterilir ve paneller
 kendiliğinden yenilenir, işlemi tekrar denemeniz yeterlidir.
 
+### Arama
+
+Listenin üstündeki arama kutusu, yazdıkça projeleri süzer. Proje adında,
+yolunda ve git branch'inde büyük/küçük harf ayırmadan arar; birden fazla
+kelime yazılırsa hepsi (sırası fark etmeksizin) eşleşmelidir (ör. `erp dev`).
+**Esc** aramayı temizler, **↓** listeye geçer. *Proje ekle…* satırı her zaman
+görünür; arama açıkken de tüm projelerin git durumu güncellenmeye devam eder.
+
 ## Son Açılan Projeler
 
 IDE'nin **File → Reopen → Projects** listesini doğrudan Windows registry'sinden

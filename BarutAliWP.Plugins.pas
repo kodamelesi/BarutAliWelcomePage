@@ -19,7 +19,7 @@ uses
   System.SysUtils, System.Classes, System.Types, System.SyncObjs,
   System.Generics.Collections, System.Threading, System.UITypes,
   Winapi.Windows, Vcl.Forms, Vcl.Controls, Vcl.Graphics, Vcl.ImageCollection,
-  Vcl.ControlList, Vcl.StdCtrls, Vcl.Menus, Vcl.ExtCtrls,
+  Vcl.ControlList, Vcl.StdCtrls, Vcl.Menus, Vcl.ExtCtrls, Vcl.WinXCtrls,
   ToolsAPI.WelcomePage, BarutAliWP.Git, BarutAliWP.GitDraw, BarutAliWP.Watcher;
 
 type
@@ -35,6 +35,7 @@ type
     FEnabled: Boolean;
     FTarget: string;
     FConfigIndex: Integer;
+    FAlwaysVisible: Boolean;
     FHasCustomIcon: Boolean;
     FRich: Boolean;
     FBadges: TArray<TBadgeSpec>;
@@ -71,6 +72,8 @@ type
     property Target: string read FTarget write FTarget;
     { config.json'daki dizi sırası; -1: sabit satır (ekle, ayar...). }
     property ConfigIndex: Integer read FConfigIndex write FConfigIndex;
+    { Arama süzgecinden etkilenmeyen sabit satır (ekle, ayar hatası...). }
+    property AlwaysVisible: Boolean read FAlwaysVisible write FAlwaysVisible;
     property HasCustomIcon: Boolean read FHasCustomIcon write FHasCustomIcon;
     { True: durum etiket olarak çiziliyor, açıklamaya metin olarak yazılmaz. }
     property Rich: Boolean read FRich write FRich;
@@ -85,27 +88,46 @@ type
     property FetchError: string read FFetchError write FFetchError;
   end;
 
+  { Model iki liste tutar: FAll tüm öğeler, FData IDE listesinin gösterdiği
+    (arama süzgecinden geçen) öğeler. Item/Count görünen listeyi (IDE'nin
+    satır indeksleri), AllItem/AllCount tüm öğeleri verir; arka plan işleri
+    (git, izleme) süzgeçten bağımsız olarak AllItem üzerinde çalışır. }
   TWPModel = class(TInterfacedObject, INTAWelcomePagePluginModel)
   private
     FData: IInterfaceList;
+    FAll: IInterfaceList;
     FImages: TImageCollection;
     FLoaded: Boolean;
     FStatusMessage: string;
     FOnLoadingFinished: TProc;
     FOnChanged: TProc;
     FRichItems: Boolean;
+    FFilter: string;
+    FNoMatchItem: IInterface;
     procedure SetRichItems(const Value: Boolean);
+    procedure ApplyFilter;
+    function ItemAt(const AList: IInterfaceList; AIndex: Integer): TWPItem;
   protected
     procedure Populate; virtual; abstract;
     procedure AfterLoad; virtual;
     function AddItem(const ATitle, ADescription, ATarget: string;
       AImageIndex: Integer): TWPItem;
     procedure DoChanged;
+    { Öğe aranan metni içeriyor mu? ALowerText küçük harfe çevrilmiş bir
+      kelimedir. Varsayılan: başlık ve açıklama. }
+    function ItemMatches(AItem: TWPItem; const ALowerText: string): Boolean; virtual;
+    { Süzgeç hiçbir öğeyle eşleşmezse gösterilecek satır; nil: gösterilmez. }
+    function CreateNoMatchItem: TWPItem; virtual;
   public
     constructor Create;
     destructor Destroy; override;
     function Item(AIndex: Integer): TWPItem;
     function Count: Integer;
+    function AllItem(AIndex: Integer): TWPItem;
+    function AllCount: Integer;
+    { Arama metnini değiştirir ve listeyi hemen süzer. }
+    procedure SetFilter(const AText: string);
+    property Filter: string read FFilter;
     // INTAWelcomePagePluginModel
     function GetData: IInterfaceList;
     function GetStatusMessage: string;
@@ -151,6 +173,8 @@ type
     FOldCursor: TCursor;
     // açılır menü
     FPopup: TPopupMenu;
+    // arama kutusu (HasSearch)
+    FSearch: TSearchBox;
     FMenuActions: TArray<TProc>;
     procedure ModelChanged;
     procedure HookList(AListView: TComponent);
@@ -193,6 +217,13 @@ type
     procedure ShowLanguageOnlyMenu(const AScreenPos: TPoint);
     { Dil değişince başlıktaki panel adını günceller (bulabilirse). }
     procedure UpdateCaption;
+    { Liste üstüne arama kutusu ekler (HasSearch True ise). }
+    procedure CreateSearchBox;
+    procedure SearchChanged(Sender: TObject);
+    procedure SearchKeyDown(Sender: TObject; var Key: Word; Shift: TShiftState);
+    { Panelde arama kutusu olsun mu; varsayılan: hayır. }
+    function HasSearch: Boolean; virtual;
+    function SearchHint: string; virtual;
   public
     constructor Create(const AID, AName: string; AModel: TWPModel;
       AViewMode: TWelcomePageViewMode; AIconStockId: Integer);
@@ -253,6 +284,8 @@ type
   protected
     procedure Populate; override;
     procedure AfterLoad; override;
+    function ItemMatches(AItem: TWPItem; const ALowerText: string): Boolean; override;
+    function CreateNoMatchItem: TWPItem; override;
   public
     constructor Create;
     destructor Destroy; override;
@@ -280,6 +313,8 @@ type
     procedure ItemAdditionalClick(Sender: TObject; ItemIndex: Integer); override;
     procedure ItemContextMenu(AItem: TWPItem; const AScreenPos: TPoint); override;
     function RichItemHeight: Integer; override;
+    function HasSearch: Boolean; override;
+    function SearchHint: string; override;
     procedure DrawItemBadges(AItem: TWPItem; ACanvas: TCanvas; AX, AY, ARight: Integer;
       AScale: Single); override;
     procedure BadgeClicked(AItem: TWPItem; ATag: TBadgeTag; const AScreenPos: TPoint); override;
@@ -569,6 +604,7 @@ constructor TWPModel.Create;
 begin
   inherited Create;
   FData := TInterfaceList.Create;
+  FAll := TInterfaceList.Create;
   FImages := TImageCollection.Create(nil);
 end;
 
@@ -577,6 +613,8 @@ begin
   FOnChanged := nil;
   FOnLoadingFinished := nil;
   FData := nil;
+  FAll := nil;
+  FNoMatchItem := nil;
   FImages.Free;
   inherited;
 end;
@@ -586,7 +624,7 @@ function TWPModel.AddItem(const ATitle, ADescription, ATarget: string;
 begin
   Result := TWPItem.Create(ATitle, ADescription, ATarget, AImageIndex);
   Result.Rich := FRichItems;
-  FData.Add(INTAWelcomePageModelItemData(Result));
+  FAll.Add(INTAWelcomePageModelItemData(Result));
 end;
 
 procedure TWPModel.SetRichItems(const Value: Boolean);
@@ -594,9 +632,96 @@ var
   I: Integer;
 begin
   FRichItems := Value;
-  for I := 0 to FData.Count - 1 do
-    if Item(I) <> nil then
-      Item(I).Rich := Value;
+  for I := 0 to AllCount - 1 do
+    if AllItem(I) <> nil then
+      AllItem(I).Rich := Value;
+  if (FNoMatchItem <> nil) and ((FNoMatchItem as TObject) is TWPItem) then
+    TWPItem(FNoMatchItem as TObject).Rich := Value;
+end;
+
+function TWPModel.ItemMatches(AItem: TWPItem; const ALowerText: string): Boolean;
+begin
+  Result := AnsiLowerCase(AItem.GetTitle).Contains(ALowerText) or
+    AnsiLowerCase(AItem.FDescription).Contains(ALowerText);
+end;
+
+function TWPModel.CreateNoMatchItem: TWPItem;
+begin
+  Result := nil;
+end;
+
+{ Görünen listeyi (FData) yeniden kurar. FData'nın kendisi korunur: IDE
+  GetData ile aldığı referansı tutabilir. Arama metni boşluklarla
+  kelimelere bölünür; öğe her kelimeyi (sırası fark etmeksizin) içermelidir.
+  Sabit satırlar (AlwaysVisible) her zaman sonda görünür. }
+procedure TWPModel.ApplyFilter;
+var
+  Words: TArray<string>;
+  W: string;
+  I, Matched: Integer;
+  It, NoMatch: TWPItem;
+  Ok: Boolean;
+begin
+  Words := AnsiLowerCase(Trim(FFilter)).Split([' ', #9], TStringSplitOptions.ExcludeEmpty);
+  FData.Clear;
+  Matched := 0;
+  for I := 0 to AllCount - 1 do
+  begin
+    It := AllItem(I);
+    if (It = nil) or It.AlwaysVisible then
+      Continue;
+    Ok := True;
+    for W in Words do
+      if not ItemMatches(It, W) then
+      begin
+        Ok := False;
+        Break;
+      end;
+    if Ok then
+    begin
+      FData.Add(FAll[I]);
+      Inc(Matched);
+    end;
+  end;
+  if (Length(Words) > 0) and (Matched = 0) then
+  begin
+    if FNoMatchItem = nil then
+    begin
+      NoMatch := CreateNoMatchItem;
+      if NoMatch <> nil then
+      begin
+        NoMatch.Rich := FRichItems;
+        FNoMatchItem := INTAWelcomePageModelItemData(NoMatch);
+      end;
+    end;
+    if FNoMatchItem <> nil then
+    begin
+      // Açıklamada aranan metin görünsün (her aramada güncellenir).
+      TWPItem(FNoMatchItem as TObject).SetDescription(Format(
+        Tx('"%s" ile eşleşen proje yok · aramayı temizlemek için Esc'), [Trim(FFilter)]));
+      FData.Add(FNoMatchItem);
+    end;
+  end;
+  for I := 0 to AllCount - 1 do
+  begin
+    It := AllItem(I);
+    if (It <> nil) and It.AlwaysVisible then
+      FData.Add(FAll[I]);
+  end;
+end;
+
+procedure TWPModel.SetFilter(const AText: string);
+begin
+  if AText = FFilter then
+    Exit;
+  FFilter := AText;
+  if not FLoaded then
+    Exit; // LoadData süzgeci uygular
+  ApplyFilter;
+  // IDE listesi satır sayısını yükleme bittiğinde okur.
+  if Assigned(FOnLoadingFinished) then
+    FOnLoadingFinished();
+  DoChanged;
 end;
 
 procedure TWPModel.AfterLoad;
@@ -614,15 +739,30 @@ begin
   Result := FData.Count;
 end;
 
-function TWPModel.Item(AIndex: Integer): TWPItem;
+function TWPModel.ItemAt(const AList: IInterfaceList; AIndex: Integer): TWPItem;
 var
   Intf: INTAWelcomePageModelItemData;
 begin
   Result := nil;
-  if (AIndex >= 0) and (AIndex < FData.Count) and
-     Supports(FData[AIndex], INTAWelcomePageModelItemData, Intf) and
+  if (AIndex >= 0) and (AIndex < AList.Count) and
+     Supports(AList[AIndex], INTAWelcomePageModelItemData, Intf) and
      ((Intf as TObject) is TWPItem) then
     Result := TWPItem(Intf as TObject);
+end;
+
+function TWPModel.Item(AIndex: Integer): TWPItem;
+begin
+  Result := ItemAt(FData, AIndex);
+end;
+
+function TWPModel.AllCount: Integer;
+begin
+  Result := FAll.Count;
+end;
+
+function TWPModel.AllItem(AIndex: Integer): TWPItem;
+begin
+  Result := ItemAt(FAll, AIndex);
 end;
 
 function TWPModel.GetData: IInterfaceList;
@@ -660,6 +800,7 @@ begin
     on E: Exception do
       FStatusMessage := E.Message;
   end;
+  ApplyFilter;
   FLoaded := True;
   if Assigned(FOnLoadingFinished) then
     FOnLoadingFinished();
@@ -671,6 +812,8 @@ begin
   StopLoading;
   FLoaded := False;
   FData.Clear;
+  FAll.Clear;
+  FNoMatchItem := nil; // resim indeksi temizlenen koleksiyona aitti
   FImages.Images.Clear;
   LoadData;
   DoChanged;
@@ -770,6 +913,8 @@ var
   end;
 
 begin
+  if FSearch <> nil then
+    FSearch.TextHint := SearchHint; // dil değişmiş olabilir
   NewName := GetPluginName;
   if (NewName = FShownName) or (FView = nil) or GWelcomePageDestroyed then
     Exit;
@@ -1001,6 +1146,8 @@ begin
     end
     else
       DumpControlTree(FView, FID);
+    if HasSearch then
+      CreateSearchBox;
     FModel.OnChanged := ModelChanged;
     if not FModel.GetIsDataLoaded then
       FModel.LoadData;
@@ -1008,8 +1155,75 @@ begin
   Result := FView;
 end;
 
+function TWPPlugin.HasSearch: Boolean;
+begin
+  Result := False;
+end;
+
+function TWPPlugin.SearchHint: string;
+begin
+  Result := '';
+end;
+
+procedure TWPPlugin.CreateSearchBox;
+var
+  Theming: IOTAIDEThemingServices;
+begin
+  if FView = nil then
+    Exit;
+  try
+    FSearch := TSearchBox.Create(FView);
+    FSearch.Name := '';
+    FSearch.Parent := FView;
+    FSearch.Align := alTop;
+    FSearch.Top := 0; // varsa diğer üst hizalı kontrollerin üstünde
+    FSearch.AlignWithMargins := True;
+    FSearch.Margins.SetBounds(FView.ScaleValue(12), FView.ScaleValue(6),
+      FView.ScaleValue(12), FView.ScaleValue(4));
+    FSearch.TextHint := SearchHint;
+    FSearch.Text := FModel.Filter; // görünüm yeniden açıldıysa arama korunur
+    FSearch.OnChange := SearchChanged;
+    FSearch.OnInvokeSearch := SearchChanged;
+    FSearch.OnKeyDown := SearchKeyDown;
+    if Supports(BorlandIDEServices, IOTAIDEThemingServices, Theming) and
+       Theming.IDEThemingEnabled then
+      Theming.ApplyTheme(FSearch);
+  except
+    // arama kutusu kurulamazsa panel aramasız çalışır
+    FreeAndNil(FSearch);
+  end;
+end;
+
+procedure TWPPlugin.SearchChanged(Sender: TObject);
+begin
+  if (FSearch <> nil) and (FModel <> nil) and not GShuttingDown then
+    FModel.SetFilter(FSearch.Text);
+end;
+
+{ Esc aramayı temizler; aşağı ok listeye geçer. }
+procedure TWPPlugin.SearchKeyDown(Sender: TObject; var Key: Word; Shift: TShiftState);
+begin
+  if FSearch = nil then
+    Exit;
+  case Key of
+    VK_ESCAPE:
+      if FSearch.Text <> '' then
+      begin
+        FSearch.Text := ''; // OnChange süzgeci kaldırır
+        Key := 0;
+      end;
+    VK_DOWN:
+      if (FList <> nil) and FList.CanFocus then
+      begin
+        FList.SetFocus;
+        Key := 0;
+      end;
+  end;
+end;
+
 procedure TWPPlugin.DestroyView;
 begin
+  FSearch := nil; // frame'in sahipliğinde; onunla birlikte serbest kalır
   UnhookList;
   if FModel <> nil then
     FModel.OnChanged := nil;
@@ -1206,9 +1420,9 @@ function TWPPlugin.IsFirstConfigItem(AItem: TWPItem): Boolean;
 var
   I: Integer;
 begin
-  for I := 0 to FModel.Count - 1 do
-    if (FModel.Item(I) <> nil) and (FModel.Item(I).ConfigIndex >= 0) then
-      Exit(FModel.Item(I) = AItem);
+  for I := 0 to FModel.AllCount - 1 do
+    if (FModel.AllItem(I) <> nil) and (FModel.AllItem(I).ConfigIndex >= 0) then
+      Exit(FModel.AllItem(I) = AItem);
   Result := True;
 end;
 
@@ -1216,9 +1430,9 @@ function TWPPlugin.IsLastConfigItem(AItem: TWPItem): Boolean;
 var
   I: Integer;
 begin
-  for I := FModel.Count - 1 downto 0 do
-    if (FModel.Item(I) <> nil) and (FModel.Item(I).ConfigIndex >= 0) then
-      Exit(FModel.Item(I) = AItem);
+  for I := FModel.AllCount - 1 downto 0 do
+    if (FModel.AllItem(I) <> nil) and (FModel.AllItem(I).ConfigIndex >= 0) then
+      Exit(FModel.AllItem(I) = AItem);
   Result := True;
 end;
 
@@ -1322,6 +1536,7 @@ end;
 
 procedure TWPPlugin.BeforeWelcomePageDestroy;
 begin
+  FSearch := nil; // frame'i (ve kutuyu) welcome page yok ediyor
   GWelcomePageDestroyed := True;
   if FModel <> nil then
     FModel.OnChanged := nil;
@@ -1397,7 +1612,8 @@ begin
   FFolderImage := AddStockIcon(Images, SIID_FOLDER);
   if Cfg.Error <> '' then
   begin
-    AddItem(Tx('Ayar dosyası okunamadı'), Cfg.Error, CMD_EDIT_CONFIG, AddStockIcon(Images, SIID_WARNING));
+    AddItem(Tx('Ayar dosyası okunamadı'), Cfg.Error, CMD_EDIT_CONFIG,
+      AddStockIcon(Images, SIID_WARNING)).AlwaysVisible := True;
     Exit;
   end;
   for P in Cfg.Projects do
@@ -1430,7 +1646,19 @@ begin
     Desc := Tx('Henüz proje yok · IDE''de açık projeyi tek tıkla ya da dosyadan ekleyin')
   else
     Desc := Tx('IDE''de açık projeyi tek tıkla ya da dosyadan ekleyin · düzenlemek için sağ tıklayın');
-  AddItem(Tx('Proje ekle…'), Desc, CMD_ADD_PROJECT, AddPlusIcon(Images));
+  AddItem(Tx('Proje ekle…'), Desc, CMD_ADD_PROJECT, AddPlusIcon(Images)).AlwaysVisible := True;
+end;
+
+{ Projeler adı, yolu ve (okunduysa) git branch'i ile aranır. }
+function TProjectsModel.ItemMatches(AItem: TWPItem; const ALowerText: string): Boolean;
+begin
+  Result := inherited ItemMatches(AItem, ALowerText) or
+    ((AItem.GitState = gsReady) and AnsiLowerCase(AItem.Git.Branch).Contains(ALowerText));
+end;
+
+function TProjectsModel.CreateNoMatchItem: TWPItem;
+begin
+  Result := TWPItem.Create(Tx('Eşleşen proje yok'), '', '', AddStockIcon(Images, SIID_FIND));
 end;
 
 procedure TProjectsModel.AfterLoad;
@@ -1453,9 +1681,9 @@ begin
 
   Seen := TDictionary<string, Boolean>.Create;
   try
-    for I := 0 to Count - 1 do
+    for I := 0 to AllCount - 1 do
     begin
-      It := Item(I);
+      It := AllItem(I);
       if (It = nil) or (It.GitState = gsMissing) or (It.WatchDir = '') then
         Continue;
       D := LowerCase(ExcludeTrailingPathDelimiter(It.WatchDir));
@@ -1507,9 +1735,9 @@ var
 begin
   if GShuttingDown then
     Exit;
-  for I := 0 to Count - 1 do
+  for I := 0 to AllCount - 1 do
   begin
-    It := Item(I);
+    It := AllItem(I);
     if (It <> nil) and SameText(ExcludeTrailingPathDelimiter(It.WatchDir),
          ExcludeTrailingPathDelimiter(ADir)) then
       RequestRefresh(It, False);
@@ -1521,9 +1749,9 @@ var
   I: Integer;
   It: TWPItem;
 begin
-  for I := 0 to Count - 1 do
+  for I := 0 to AllCount - 1 do
   begin
-    It := Item(I);
+    It := AllItem(I);
     if (It <> nil) and (It.GitState <> gsMissing) and (It.RepoDir <> '') and
        FileExists(It.Target) then
       RequestRefresh(It, AFetch);
@@ -1739,6 +1967,16 @@ begin
   Result := TProjectsModel(Model);
 end;
 
+function TProjectsPlugin.HasSearch: Boolean;
+begin
+  Result := True;
+end;
+
+function TProjectsPlugin.SearchHint: string;
+begin
+  Result := Tx('Projelerde ara (ad, yol, branch)…');
+end;
+
 function TProjectsPlugin.RichItemHeight: Integer;
 begin
   Result := 76;
@@ -1763,6 +2001,8 @@ procedure TProjectsPlugin.ExecuteItem(AItem: TWPItem);
 var
   AS_: IOTAActionServices;
 begin
+  if AItem.Target = '' then
+    Exit; // "eşleşen proje yok" bilgi satırı
   if AItem.Target = CMD_ADD_PROJECT then
   begin
     ShowAddMenu(Mouse.CursorPos);
@@ -1788,7 +2028,7 @@ var
   It: TWPItem;
 begin
   It := Model.Item(ItemIndex);
-  if It = nil then
+  if (It = nil) or (It.Target = '') then
     Exit;
   if It.Target = CMD_ADD_PROJECT then
     ShowAddMenu(Mouse.CursorPos)
