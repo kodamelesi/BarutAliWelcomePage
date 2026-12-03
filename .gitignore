@@ -1,0 +1,24 @@
+# Delphi build output
+*.dcu
+*.bpl
+*.dcp
+*.bpi
+*.lib
+*.map
+*.drc
+*.rsm
+Win32/
+Win64/
+Win64x/
+
+# IDE / user specific
+__history/
+__recovery/
+*.local
+*.identcache
+*.stat
+*.dsk
+*.delphilsp.json
+
+# Release packages built by build-release.ps1
+dist/

@@ -1,0 +1,50 @@
+package BarutAliWelcomePage;
+
+{$R *.res}
+{$IFDEF IMPLICITBUILDING This IFDEF should not be used by users}
+{$ALIGN 8}
+{$ASSERTIONS ON}
+{$BOOLEVAL OFF}
+{$DEBUGINFO OFF}
+{$EXTENDEDSYNTAX ON}
+{$IMPORTEDDATA ON}
+{$IOCHECKS ON}
+{$LOCALSYMBOLS ON}
+{$LONGSTRINGS ON}
+{$OPENSTRINGS ON}
+{$OPTIMIZATION OFF}
+{$OVERFLOWCHECKS ON}
+{$RANGECHECKS ON}
+{$REFERENCEINFO ON}
+{$SAFEDIVIDE OFF}
+{$STACKFRAMES ON}
+{$TYPEDADDRESS OFF}
+{$VARSTRINGCHECKS ON}
+{$WRITEABLECONST OFF}
+{$MINENUMSIZE 1}
+{$IMAGEBASE $400000}
+{$DEFINE DEBUG}
+{$ENDIF IMPLICITBUILDING}
+{$DESCRIPTION 'BarutAli Welcome Page - favorite projects, git status, recent projects'}
+{$DESIGNONLY}
+{$IMPLICITBUILD OFF}
+
+requires
+  rtl,
+  vcl,
+  vclwinx,
+  designide;
+
+contains
+  BarutAliWP.Assets in 'BarutAliWP.Assets.pas',
+  BarutAliWP.Lang in 'BarutAliWP.Lang.pas',
+  BarutAliWP.Config in 'BarutAliWP.Config.pas',
+  BarutAliWP.Git in 'BarutAliWP.Git.pas',
+  BarutAliWP.GitDraw in 'BarutAliWP.GitDraw.pas',
+  BarutAliWP.Watcher in 'BarutAliWP.Watcher.pas',
+  BarutAliWP.Icons in 'BarutAliWP.Icons.pas',
+  BarutAliWP.Recent in 'BarutAliWP.Recent.pas',
+  BarutAliWP.Plugins in 'BarutAliWP.Plugins.pas',
+  BarutAliWP.Register in 'BarutAliWP.Register.pas';
+
+end.
