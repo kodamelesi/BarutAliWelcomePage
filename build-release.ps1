@@ -1,6 +1,10 @@
 <#
-  Builds the release zip that is linked from GetIt / GitHub Releases:
-    dist\BarutAliWelcomePage-<version>.zip
+  Builds the release zips that are attached to a GitHub release:
+    dist\BarutAliWelcomePage-<version>.zip   versioned name (archive, release notes)
+    dist\BarutAliWelcomePage.zip             same content, stable name
+  Attach BOTH to the release. The stable name keeps this URL valid for every
+  new release, so it can be given to GetIt once:
+    https://github.com/kodamelesi/BarutAliWelcomePage/releases/latest/download/BarutAliWelcomePage.zip
   The version is read from FileVersion in BarutAliWelcomePage.dproj.
   The zip contains the package sources only (no build output); GetIt / the
   user compiles and installs BarutAliWelcomePage.dpk.
@@ -48,6 +52,11 @@ try {
     $archive.Dispose()
 }
 Write-Output "Created $Zip"
+
+# Same zip under a version-independent name for the releases/latest/download URL.
+$StableZip = Join-Path $Dist 'BarutAliWelcomePage.zip'
+Copy-Item $Zip $StableZip -Force
+Write-Output "Created $StableZip"
 
 if ($Verify) {
     $Bds = Join-Path ${env:ProgramFiles(x86)} 'Embarcadero\Studio\37.0'
